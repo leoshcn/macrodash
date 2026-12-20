@@ -1,0 +1,56 @@
+name: Refresh dashboard
+
+on:
+  schedule:
+    - cron: "0 22 * * 1-5"   # 22:00 UTC weekdays, after US data releases
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths: ["config.yaml", "macrodash/**", "site/**", ".github/workflows/refresh.yml"]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install
+        run: pip install -e ".[dev]"
+
+      - name: Test
+        run: pytest -q
+
+      - name: Configure Pages
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Refresh snapshot
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}   # required in practice; the keyless CSV fallback is often 403
+        # The previous published snapshot carries the state history used for anti-flapping.
+        run: python -m macrodash.refresh --prev "${{ steps.pages.outputs.base_url }}/snapshot.json"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Deploy
+        id: deploy
+        uses: actions/deploy-pages@v4

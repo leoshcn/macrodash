@@ -1,0 +1,130 @@
+# MacroDash configuration: every threshold, rule and text lives here.
+# Convention: higher value = worse; a value exactly at a threshold falls into the worse band
+# unless the rule sets `yellow_strict` / `red_strict: true` (then strictly greater is required).
+
+fred:
+  history_years: 3
+
+allocation:
+  equity_target: 70        # % stocks at target
+  bond_target: 30          # % bonds / cash at target
+  equity_floor: 55         # % stocks lower bound used in Red
+  drift_rebalance_pp: 5    # rebalance when drift exceeds this many percentage points
+  cash_reserve_months: "6–12"
+
+composite:
+  red_min_red_dims: 2      # Red if >= this many dimensions are Red
+  red_min_warn_dims: 4     # ...or >= this many dimensions are Yellow-or-worse
+  red_key_dims: [credit, labor]   #    and one of these is Red
+  yellow_min_warn_dims: 2  # Yellow if >= this many dimensions are Yellow-or-worse
+  yellow_min_red_dims: 1   # ...or >= this many are Red
+  downgrade_confirmations: 2  # consecutive refreshes needed to step the state down
+  reentry_weeks: 4         # weeks Credit <= Yellow and composite <= Yellow before re-adding equity
+  history_max: 400         # number of past refreshes kept in the snapshot
+
+dimensions:
+  - {id: credit, name: 信用}
+  - {id: curve, name: 收益率曲线}
+  - {id: labor, name: 就业}
+  - {id: real_rates, name: 实际利率}
+  - {id: inflation, name: 通胀}
+  - {id: fin_conditions, name: 金融条件}
+
+indicators:
+  hy_oas:
+    name: 高收益债利差 HY OAS
+    series: BAMLH0A0HYM2
+    dimension: credit
+    unit: "%"
+    stale_days: 10
+    rules:
+      - {metric: value, label: 当前值, unit: "%", yellow: 4.5, red: 6.0}
+      - {metric: chg_3m_bp, label: 3个月变化, unit: bp, yellow: 100, red: 200}
+
+  curve_10y3m:
+    name: 10年-3个月利差
+    series: T10Y3M
+    dimension: curve
+    unit: "%"
+    stale_days: 10
+    kind: curve
+    curve:
+      inversion_lookback_months: 24
+      steepen_window_months: 6
+      steepen_red_bp: 75
+
+  sahm:
+    name: 萨姆规则 (实时)
+    series: SAHMREALTIME
+    dimension: labor
+    unit: pp
+    stale_days: 100
+    rules:
+      - {metric: value, label: 当前值, unit: pp, yellow: 0.30, red: 0.50}
+
+  claims:
+    name: 初请失业金 (4周均值)
+    series: ICSA
+    dimension: labor
+    unit: 人
+    stale_days: 21
+    display_metric: avg_4w
+    rules:
+      - {metric: pct_above_52w_low, label: 较52周低点, unit: "%", yellow: 15, red: 30}
+
+  real_10y:
+    name: 10年期实际利率 TIPS
+    series: DFII10
+    dimension: real_rates
+    unit: "%"
+    stale_days: 10
+    rules:
+      - {metric: chg_6m_bp, label: 6个月变化, unit: bp, yellow: 75, red: 125}
+
+  core_pce:
+    name: 核心 PCE 同比
+    series: PCEPILFE
+    dimension: inflation
+    unit: "%"
+    stale_days: 100
+    display_metric: yoy
+    rules:
+      - {metric: yoy, label: 同比, unit: "%", yellow: 2.75, red: 3.5, red_strict: true}
+
+  nfci:
+    name: 芝加哥联储金融条件指数 NFCI
+    series: NFCI
+    dimension: fin_conditions
+    unit: ""
+    stale_days: 21
+    rules:
+      - {metric: value, label: 当前值, unit: "", yellow: -0.20, red: 0.0, red_strict: true}
+      - {metric: chg_3m, label: 3个月变化, unit: "", yellow: 0.25}
+
+# Action text. Placeholders in {braces} are filled from `allocation` and `composite`.
+actions:
+  green:
+    title: 绿灯 · 常态期
+    summary: 宏观压力有限，按计划执行，不做择时。
+    items:
+      - 维持目标配置：股票 {equity_target}% / 债券或现金 {bond_target}%。
+      - 定投照常进行。
+      - 按日历（如每季度）或偏离目标超过 {drift_rebalance_pp} 个百分点时再平衡。
+      - 不因"估值太高"或短期回调而清仓。
+  yellow:
+    title: 黄灯 · 警示期
+    summary: 出现单个或多个压力苗头，收紧纪律，但不大幅减仓。
+    items:
+      - 不新增杠杆；已有杠杆考虑逐步降低。
+      - 检查股债比例，偏离目标即再平衡回 {equity_target}/{bond_target}。
+      - 确认备有 {cash_reserve_months} 个月生活开支的现金，避免底部被迫卖出。
+      - 不提高 QQQ 等高久期成长资产的占比。
+      - 定投照常进行。
+  red:
+    title: 红灯 · 防御/共振期
+    summary: 多项跨维度指标共振恶化，衰退风险显著上升，进入防御。
+    items:
+      - 分批（如 2–3 次）将股票仓位降至配置区间下限：{equity_target}% → {equity_floor}%。
+      - 杠杆清零。
+      - 不清仓、不做空——历史上最好的上涨日常紧挨最差的下跌日。
+      - 预先写下回补条件：信用维度回到黄灯或更好，且综合状态维持黄灯或更好满 {reentry_weeks} 周后，分批回补至目标仓位。
